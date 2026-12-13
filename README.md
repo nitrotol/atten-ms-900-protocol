@@ -186,4 +186,13 @@ Bytes 0 and 1 are the same as in `C10`. Checked: `C11` → `00 41 00 16` (22 °C
 
 ## License
 
-The protocol description is distributed under [CC BY 4.0](LICENSE.md): you may use and adapt it freely, including commercially, with attribution.
+Copyright (c) 2026 nitrotol
+
+The protocol description is distributed under the
+[Creative Commons Attribution 4.0 International License (CC BY 4.0)](LICENSE.md): you may
+share and adapt it for any purpose, including commercially, provided you give appropriate
+credit, link to the license, and indicate if changes were made.
+Summary: https://creativecommons.org/licenses/by/4.0/
+
+"Atten" and "MS-900" are names of the manufacturer's products and are used here only to
+identify the hardware this description applies to.
