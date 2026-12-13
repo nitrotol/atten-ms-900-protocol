@@ -1,65 +1,65 @@
-# Atten MS-900 — протокол обміну з ПК (реверс, 2026-12-13)
+# Atten MS-900 — PC communication protocol (reverse-engineered, 2026-12-13)
 
-Джерела:
-- оригінальна програма `ms-900-20180523.exe` (MFC, «MS-900 Multifunction maintenance
-  system») з архіву за посиланням зі сторінки MS-900 на electrokit.com
-  (sha256 архіву `582e35a7…b2a5ea`);
-- запис usbmon обміну цієї програми зі станцією у Windows-віртуалці;
-- перевірка з Linux: запит нижче дає валідну відповідь.
+Sources:
+- the vendor's program `ms-900-20180523.exe` (MFC, "MS-900 Multifunction maintenance
+  system") from the archive linked on the MS-900 page at electrokit.com
+  (archive sha256 `582e35a7…b2a5ea`);
+- a usbmon capture of that program talking to the station from a Windows VM;
+- a check from Linux: the request below gets a valid reply.
 
-## Порт
+## Port
 
-USB-роз'єм на задній панелі = FT232R (`0403:6001`) → у Linux `/dev/ttyUSB*` (з udev-правилом з [atten-ms-900-helper](https://github.com/nitrotol/atten-ms-900-helper) — `/dev/atten`).
-115200 бод, 8N1, без керування потоком. Програма виставляє DTR і RTS, але станція
-відповідає і без цього.
+The USB socket on the back panel is an FT232R (`0403:6001`), which shows up in Linux as `/dev/ttyUSB*` (with the udev rule from [atten-ms-900-helper](https://github.com/nitrotol/atten-ms-900-helper) — `/dev/atten`).
+115200 baud, 8N1, no flow control. The program raises DTR and RTS, but the station
+answers without them as well.
 
-## Запит
-
-```
-F2 | LEN (2 байти, big-endian) | AA | ASCII-команда | CRC16 (2 байти, little-endian)
-```
-
-- `LEN` — довжина `AA` + команди.
-- CRC-16/MODBUS (poly 0xA001 reflected, init 0xFFFF) по всьому кадру, починаючи з `F2`.
-- Приклад: `C10` → `F2 00 04 AA 43 31 30 FC 87`.
-
-Команди — таблиця «Serial user command» з інструкції: C10…C13 — читання температур,
-C2x/C3x — увімкнення/вимкнення каналів, C5x + 3 цифри — задати температуру,
-C6x — калібрування, C7x — сон, C8x — блокування. Параметр дописується цифрами одразу
-після коду (у програмі: `C410/C411` одиниці, `C420/C421` звук, `C810/C811` тощо).
-`c?0` (довідка) програма обробляє сама, на станцію не шле.
-
-## Відповідь
+## Request
 
 ```
-06 | F2 | LEN (BE) | AA | 'P' + код команди | дані | CRC16 (LE)
+F2 | LEN (2 bytes, big-endian) | AA | ASCII command | CRC16 (2 bytes, little-endian)
 ```
 
-`06` (ACK) іде перед кадром. CRC рахується так само, від `F2`.
+- `LEN` is the length of `AA` plus the command.
+- CRC-16/MODBUS (poly 0xA001 reflected, init 0xFFFF) over the whole frame, starting at `F2`.
+- Example: `C10` → `F2 00 04 AA 43 31 30 FC 87`.
 
-Відповідь на `C10` (станція: усі канали вимкнені, біля кімнатної температури):
+Commands follow the "Serial user command" table in the manual: C10…C13 read temperatures,
+C2x/C3x turn channels on/off, C5x + 3 digits sets a temperature, C6x is calibration,
+C7x sleep, C8x lock. A parameter is appended as digits right after the code (in the
+program: `C410/C411` units, `C420/C421` beep, `C810/C811` and so on).
+`c?0` (help) is handled by the program itself and never sent to the station.
+
+## Reply
+
+```
+06 | F2 | LEN (BE) | AA | 'P' + command code | data | CRC16 (LE)
+```
+
+`06` (ACK) comes before the frame. The CRC is computed the same way, from `F2`.
+
+Reply to `C10` (station: all channels off, near room temperature):
 
 ```
 06 F2 00 17 AA 50 31 30 | 00 41 00 00 00 00 32 | 00DC 0140 0140 0018 001C 0016 | A6 A6
 ```
 
-Гіпотеза розмітки даних (19 байт), звірена з прикладом з китайської інструкції (с. 14):
+Proposed layout of the data (19 bytes), checked against the example in the Chinese manual (p. 14):
 
-| Байти | Тут | Приклад з інструкції | Ймовірно |
+| Bytes | Here | Manual example | Probably |
 |---|---|---|---|
-| 0 | `00` | `08` | бітова маска увімкнених каналів (там увімкнений канал 3) |
-| 1 | `41` | `FF` | прапорці (одиниці, звук, блокування?) |
-| 2–5 | `00 00 00 00` | `00 00 03 03` | типи підключених інструментів / стан |
-| 6 | `32` (50) | `19` (25) | потік повітря |
-| 7–12 | 220, 320, 320 | 380, 50, 50 | задані температури, порядок **канал 3, 2, 1** (BE16) |
-| 13–18 | 24, 28, 22 | 380, 31, 31 | фактичні температури, канал 3, 2, 1 (BE16) |
+| 0 | `00` | `08` | bit mask of channels that are on (channel 3 is on there) |
+| 1 | `41` | `FF` | flags (units, beep, lock?) |
+| 2–5 | `00 00 00 00` | `00 00 03 03` | types of connected tools / state |
+| 6 | `32` (50) | `19` (25) | air flow |
+| 7–12 | 220, 320, 320 | 380, 50, 50 | set temperatures, order **channel 3, 2, 1** (BE16) |
+| 13–18 | 24, 28, 22 | 380, 31, 31 | actual temperatures, channel 3, 2, 1 (BE16) |
 
-Підтверджено з дисплеєм станції: канал 3 (фен) = 220, канали 1 і 2 = 320,
-тобто слова йдуть від каналу 3 до каналу 1. У прикладі з інструкції канал 3 (AP-552B)
-має задану й фактичну 380 — узгоджується. Порядок фактичних підтверджено окремим
-`C11`: відповідь `AA 50 31 31 00 41 00 8E` дала 142 °C — те саме, що останнє слово `C10`
-(канал 1, що остигав після ручного вмикання). Ще не підтверджено: байти 0–5.
+Confirmed against the station's display: channel 3 (hot air) = 220, channels 1 and 2 = 320,
+so the words go from channel 3 to channel 1. In the manual's example channel 3 (AP-552B)
+has set and actual 380, which agrees. The order of actual temperatures was confirmed by a
+separate `C11`: the reply `AA 50 31 31 00 41 00 8E` gave 142 °C, the same as the last word
+of `C10` (channel 1 cooling down after being turned on by hand). Not yet confirmed: bytes 0–5.
 
-## Ліцензія
+## License
 
-Опис протоколу поширюється на умовах [CC BY 4.0](LICENSE.md): його можна вільно використовувати й змінювати, зокрема комерційно, із зазначенням авторства.
+The protocol description is distributed under [CC BY 4.0](LICENSE.md): you may use and adapt it freely, including commercially, with attribution.
