@@ -8,7 +8,8 @@ Sources:
 - the user manuals: English (pp. 7–11: display, panel settings, "Serial user command"
   table) and Chinese (pp. 12–15: the PC program, with a decoded `C10` reply on p. 14);
 - checks against one station from Linux, 2026-12-13: every field of the `C10` reply was
-  watched while settings were changed from the front panel (only read commands were sent).
+  watched while settings were changed from the front panel, then every command except
+  `C00`, `C6x` and `C72` was sent to it, including malformed and out-of-range ones.
 
 "Checked" below means seen on that station; everything else comes from the manuals or
 the program.
@@ -32,9 +33,9 @@ F2 | LEN (2 bytes, big-endian) | AA | ASCII command | CRC16 (2 bytes, little-end
 ## Commands
 
 From the manual's "Serial user command" table (English manual p. 11), corrected with the
-command strings the program builds. A parameter is appended as digits right after the
-code; numeric values are three digits, zero-padded (`C51` + `350` → `C51350`,
-sleep 10 min → `C71010`).
+command strings the program builds and with what the station accepts. A parameter is
+appended as digits right after the code; numeric values are exactly three digits,
+zero-padded (`C51` + `350` → `C51350`, sleep 10 min → `C71010`).
 
 | Command | Meaning | Status |
 |---|---|---|
@@ -42,31 +43,40 @@ sleep 10 min → `C71010`).
 | `C00` | restore factory settings | not sent |
 | `C10` | read all channels | checked |
 | `C11` / `C12` / `C13` | read channel 1 / 2 / 3 | checked |
-| `C20` | turn all channels on | not sent |
-| `C21` / `C22` / `C23` | turn channel 1 / 2 / 3 on | not sent |
-| `C24` | turn the desoldering (vacuum) pen on | not sent |
-| `C30` … `C34` | the same, off | not sent |
-| `C41` + `0`/`1` | temperature unit: `0` °C, `1` °F | not sent |
-| `C42` + `0`/`1` | key beep: `0` on, `1` off | not sent |
-| `C51` / `C52` / `C53` + 3 digits | set temperature of channel 1 / 2 / 3 | not sent |
-| `C54` + 3 digits | hot-air flow of channel 3 | not sent |
+| `C20` | turn all channels on | checked |
+| `C21` / `C22` / `C23` | turn channel 1 / 2 / 3 on | checked: 1, 3 |
+| `C24` | turn the desoldering pen (vacuum pump) on | checked |
+| `C30` | turn all channels off | checked |
+| `C31` / `C32` / `C33` | turn channel 1 / 2 / 3 off | checked: 1, 3 |
+| `C34` | turn the desoldering pen off | checked |
+| `C41` + `0`/`1` | temperature unit: `0` °C, `1` °F | checked |
+| `C42` + digit | key beep: `0` on, anything else off | checked: 0, 1, 2 |
+| `C51` / `C52` / `C53` + 3 digits | set temperature of channel 1 / 2 / 3, in the current unit | checked: 1, 3 |
+| `C54` + 3 digits | hot-air flow of channel 3, 25–99 | checked |
 | `C61` / `C62` / `C63` + 3 digits | temperature calibration offset, −50…50 °C / −90…90 °F | not sent |
-| `C71` / `C72` / `C73` + 3 digits | sleep timer of channel 1 / 2 / 3, 0–120 min, 0 = never | not sent |
-| `C80` + `0`/`1` | unlock / lock the parameters of all channels | not sent |
-| `C81` / `C82` / `C83` + `0`/`1` | unlock / lock channel 1 / 2 / 3 | not sent |
+| `C71` / `C72` + 3 digits | sleep timer of channel 1 / 2, 0–120 min, 0 = never | checked: `C71000` |
+| `C73` + 3 digits | sleep timer of channel 3: refused (code `04`) | checked |
+| `C80` + `0`/`1` | unlock / lock all channels | checked |
+| `C81` / `C82` / `C83` + `0`/`1` | unlock / lock channel 1 / 2 / 3 | checked: 1 |
 
 Notes:
-- The English manual prints `C54` as "Temperature value setting of Channel 3", a copy of
-  the `C53` line; the program uses `C54` for the air flow.
-- Temperature range: 150–500 °C / 302–932 °F according to the English manual, 150–480 °C
-  according to the Chinese one; the program itself accepts 50–500. Air flow: the program
-  accepts 25–100.
-- The program sends `C5x` and `C54` only when the channel is on and not locked.
-- The manual table lists `C71`, `C72` only; the program also has `C73`.
-- How a negative calibration offset is encoded is not known yet.
-- The program has messages for rejected commands ("command undefinition",
-  "command's param error", "command's data length error", "command can't execute",
-  "command's data not in range"); what the station sends in those cases is not known yet.
+- Temperature range: the station accepts 150–500 °C and refuses 149 and 501 (code `04`).
+  The Chinese manual says 150–480, the program itself lets through 50–500. In °F mode the
+  value is taken in °F (`C51320` sets 320 °F, about 160 °C); 600 was accepted and 149
+  refused, the exact °F limits were not probed (the manual says 302–932).
+- Air flow: 25 and 99 are accepted, 24 and 100 refused, although the program lets 100
+  through. The English manual prints `C54` as a copy of the `C53` line ("Temperature
+  value setting of Channel 3"); it is the air flow.
+- Temperature and air flow can be set while the channel is off; the program only sends
+  them to a channel that is on and not locked.
+- **Lock is for the front panel only**: a locked channel still accepts `C5x` and `C3x`
+  from the PC.
+- `C73` exists in the program but the station refuses it: the hot-air channel has no
+  sleep timer, it sleeps when the gun is in its stand (the Chinese manual: sleep time
+  not settable).
+- The limits of the sleep timer and how a negative calibration offset is encoded were not
+  probed: there is no command to read the current values back, so the station's settings
+  could not be restored for sure.
 
 ## Reply
 
@@ -75,6 +85,37 @@ Notes:
 ```
 
 `06` (ACK) comes before the frame. The CRC is computed the same way, from `F2`.
+
+### Errors
+
+A refused command gets an ACK and an `N` frame with a two-digit ASCII error code:
+
+```
+06 | F2 00 06 | AA 'N' + command code + error code | CRC16
+```
+
+| Code | Seen for | Program's message |
+|---|---|---|
+| `00` | unknown command (`C99`) | command undefinition |
+| `02` | wrong parameter length (`C42`, `C80`, `C5132`, `C513200`, `C10x`) | command's data length error |
+| `04` | value out of range (`C51149`, `C51501`, `C54100`, `C73001`) | command's data not in range |
+
+The program also knows `01` (command's param error) and `03` (command can't execute);
+they were not seen. A request of fewer than three characters (`C5`, `C1`) gets a bare
+`15` (NAK) and no frame.
+
+### Replies to commands that change something
+
+Data: byte 0 and byte 1 as in `C10`, already showing the change, then:
+- `C21`–`C23`, `C20`, `C31`–`C33`, `C30`, `C4x`, `C8x`: nothing more;
+- `C24`, `C34`: byte 2 of `C10` (pen state);
+- `C5x`, `C54`, `C7x`: the three parameter digits echoed as ASCII.
+
+```
+C21     → AA 'P' '2' '1' | 02 41
+C24     → AA 'P' '2' '4' | 00 41 01
+C51300  → AA 'P' '5' '1' | 00 41 '3' '0' '0'
+```
 
 ### `C10`: 19 data bytes
 
